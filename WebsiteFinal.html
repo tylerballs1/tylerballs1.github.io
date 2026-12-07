@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Switchback Snake</title>
+    <style>
+        body {
+            max-width: 42rem;
+            margin: 2rem auto;
+            padding: 0 1rem;
+            background: #172822;
+            color: #f7f0db;
+            font: 1rem/1.5 system-ui, sans-serif;
+        }
+
+        a { color: #f5cc7f; }
+        nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+        h1 { margin-bottom: 0; }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            background: #24382c;
+            border-radius: .75rem;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .5rem;
+            margin-top: 1rem;
+        }
+
+        button {
+            min-width: 3rem;
+            min-height: 2.75rem;
+            padding: .4rem .85rem;
+            border: 0;
+            border-radius: .5rem;
+            background: #ebdaa7;
+            color: #172822;
+            font: inherit;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        :focus-visible {
+            outline: 3px solid #f8a756;
+            outline-offset: 4px;
+        }
+    </style>
+</head>
+<body>
+    <nav aria-label="Main navigation">
+        <a href="index.html">Back to Home Page</a>
+        <a href="fromscratch.html">Back to From Scratch</a>
+    </nav>
+    <main>
+        <h1>Switchback Snake</h1>
+        <p>Eat apples until your snake fills every trail square. Use arrow keys, WASD, or the buttons to steer through both loops. Stay on the trail and avoid your tail.</p>
+        <p id="status" role="status">Ready</p>
+        <canvas id="board" width="600" height="288" aria-label="Figure-eight Snake game board">
+            This game requires a browser with canvas support.
+        </canvas>
+        <div class="controls" aria-label="Game controls" role="group">
+            <button id="play" type="button">Start</button>
+            <button type="button" data-direction="up" aria-label="Up">↑</button>
+            <button type="button" data-direction="left" aria-label="Left">←</button>
+            <button type="button" data-direction="down" aria-label="Down">↓</button>
+            <button type="button" data-direction="right" aria-label="Right">→</button>
+        </div>
+    </main>
+    <script>
+        // A dot is trail. A hash is a wall, including the islands inside the loops.
+        const trail = [
+            "#########################",
+            "####.....#######.....####",
+            "##.........###.........##",
+            "#...........#...........#",
+            "#...####.........####...#",
+            "#.......................#",
+            "#.......................#",
+            "#...####.........####...#",
+            "#...........#...........#",
+            "##.........###.........##",
+            "####.....#######.....####",
+            "#########################"
+        ];
+        const board = document.querySelector("#board");
+        const context = board.getContext("2d");
+        const gameStatus = document.querySelector("#status");
+        const play = document.querySelector("#play");
+        const cell = 24;
+        const appleCount = 5;
+        const moveInterval = 240;
+
+        const directions = {
+            up: { x: 0, y: -1 },
+            down: { x: 0, y: 1 },
+            left: { x: -1, y: 0 },
+            right: { x: 1, y: 0 }
+        };
+        const keys = {
+            ArrowUp: "up", w: "up",
+            ArrowDown: "down", s: "down",
+            ArrowLeft: "left", a: "left",
+            ArrowRight: "right", d: "right"
+        };
+
+        const trailCells = trail.flatMap((row, y) =>
+            [...row].flatMap((tile, x) => tile === "." ? [{ x, y }] : [])
+        );
+        let snake, direction, queuedDirection, apples;
+        let phase = "Ready";
+        let timer;
+
+        function sameCell(first, second) {
+            return first.x === second.x && first.y === second.y;
+        }
+
+        function refillApples() {
+            const occupied = [...snake, ...apples];
+            const openCells = trailCells.filter(tile => !occupied.some(part => sameCell(part, tile)));
+            while (apples.length < appleCount && openCells.length > 0) {
+                const index = Math.floor(Math.random() * openCells.length);
+                const [tile] = openCells.splice(index, 1);
+                apples.push(tile);
+            }
+        }
+
+        function drawTile(tile, color, inset) {
+            context.fillStyle = color;
+            context.fillRect(tile.x * cell + inset, tile.y * cell + inset, cell - 2 * inset, cell - 2 * inset);
+        }
+
+        function drawCircle(x, y, radius, color) {
+            context.beginPath();
+            context.arc(x, y, radius, 0, Math.PI * 2);
+            context.fillStyle = color;
+            context.fill();
+        }
+
+        function drawApple(tile) {
+            const x = (tile.x + 0.5) * cell;
+            const y = (tile.y + 0.5) * cell;
+            context.fillStyle = "#492c21";
+            context.fillRect(x, y - 9, 2, 6);
+            drawCircle(x + 4, y - 7, 2.5, "#d3ef78");
+            drawCircle(x - 3, y + 1, 5.5, "#f45e53");
+            drawCircle(x + 3, y + 1, 5.5, "#f45e53");
+            drawCircle(x - 4, y - 1, 1.5, "#ffd6be");
+        }
+
+        function drawFace(head) {
+            const x = (head.x + 0.5) * cell;
+            const y = (head.y + 0.5) * cell;
+            const sideX = -direction.y;
+            const sideY = direction.x;
+            for (const side of [-1, 1]) {
+                const eyeX = x + direction.x * 3 + sideX * side * 4;
+                const eyeY = y + direction.y * 3 + sideY * side * 4;
+                drawCircle(eyeX, eyeY, 3, "#fff9ec");
+                drawCircle(eyeX + direction.x, eyeY + direction.y, 1.5, "#25382b");
+                drawCircle(x + sideX * side * 7, y + sideY * side * 7, 1.5, "#f3a08b");
+            }
+        }
+
+        function draw() {
+            context.clearRect(0, 0, board.width, board.height);
+            trailCells.forEach(tile => {
+                const shade = (tile.x + tile.y) % 2 === 0 ? "#788e6d" : "#657c5d";
+                drawTile(tile, shade, 1);
+            });
+            apples.forEach(drawApple);
+            snake.forEach((part, index) => drawTile(part, index === 0 ? "#f1ffab" : "#c5e671", 2));
+            drawFace(snake[0]);
+        }
+
+        function setPhase(nextPhase) {
+            phase = nextPhase;
+            gameStatus.textContent = phase + " · Trail filled " + snake.length + "/" + trailCells.length;
+            play.textContent = {
+                Ready: "Start", Riding: "Pause", Paused: "Resume",
+                "Trail ended": "Play again", "You win!": "Play again"
+            }[phase];
+        }
+
+        function reset() {
+            snake = [{ x: 6, y: 3 }, { x: 5, y: 3 }, { x: 4, y: 3 }];
+            direction = directions.right;
+            queuedDirection = direction;
+            apples = [];
+            refillApples();
+            setPhase("Ready");
+            draw();
+        }
+
+        function stop(nextPhase) {
+            clearInterval(timer);
+            setPhase(nextPhase);
+        }
+
+        function step() {
+            direction = queuedDirection;
+            const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+            const appleIndex = apples.findIndex(apple => sameCell(head, apple));
+            const growing = appleIndex !== -1;
+            // The tail moves away this turn unless the snake eats.
+            const occupied = growing ? snake : snake.slice(0, -1);
+            if (trail[head.y]?.[head.x] !== "." || occupied.some(part => sameCell(part, head))) {
+                stop("Trail ended");
+                return;
+            }
+
+            snake.unshift(head);
+            if (growing) {
+                apples.splice(appleIndex, 1);
+                if (snake.length === trailCells.length) {
+                    stop("You win!");
+                } else {
+                    refillApples();
+                    setPhase("Riding");
+                }
+            } else {
+                snake.pop();
+            }
+            draw();
+        }
+
+        function togglePlay() {
+            if (phase === "Riding") {
+                stop("Paused");
+                return;
+            }
+            if (phase !== "Paused") reset();
+            setPhase("Riding");
+            timer = setInterval(step, moveInterval);
+        }
+
+        function steer(name) {
+            if (phase !== "Riding") return;
+            const next = directions[name];
+            if (next.x !== -direction.x || next.y !== -direction.y) queuedDirection = next;
+        }
+
+        play.addEventListener("click", togglePlay);
+        document.querySelectorAll("[data-direction]").forEach(button => {
+            button.addEventListener("click", () => steer(button.dataset.direction));
+        });
+        document.addEventListener("keydown", event => {
+            const name = keys[event.key] || keys[event.key.toLowerCase()];
+            if (!name || phase !== "Riding" || event.altKey || event.ctrlKey || event.metaKey) return;
+            event.preventDefault();
+            steer(name);
+        });
+        reset();
+    </script>
+</body>
+</html>
